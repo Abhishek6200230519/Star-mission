@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Star Mission</title>
+<meta name="claude:search" content="Star Mission is an HTML5 space shooter game with eight levels, missions, boss fights, ship upgrades and background music. Played with keyboard, mouse or touch.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+html,body{height:100%;margin:0}
+body{background:#1b1542;color:#fff;font:16px system-ui,sans-serif;display:flex;justify-content:center;align-items:center}
+#box{position:relative;height:100%;max-width:100%;aspect-ratio:9/14}
+canvas{width:100%;height:100%;object-fit:contain;background:#0e0a2a;touch-action:none;display:block}
+#menu{position:absolute;inset:0;overflow:auto;background:radial-gradient(circle at 50% 0,#4b2a8aee,#0e0a2af5 65%);padding:20px;text-align:center}
+h1{color:#ffd23f;margin:8px 0}
+button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:10px 14px;margin:4px;background:#ffd23f;color:#1b1542;cursor:pointer}
+button:disabled{opacity:.35;cursor:default}
+#grid{display:grid;grid-template-columns:1fr 1fr}
+#grid button{font-size:13px}
+h1{text-shadow:0 0 18px #ff8a00;font-size:34px}
+button{box-shadow:0 3px 0 #a66f00}
+button.on{background:#3ff0ff}
+#tools{position:absolute;right:4px;bottom:4px}
+#tools button{padding:6px 10px;opacity:.8}
+</style>
+</head>
+<body>
+<div id="box">
+<canvas id="c" width="360" height="560"></canvas>
+<div id="menu"></div>
+<div id="tools"><button id="mus">Music on</button><button id="pau">Pause</button></div>
+</div>
+<script>
+const $=id=>document.getElementById(id), cv=$('c'), g=cv.getContext('2d'), menu=$('menu');
+// [mission type, target, name]
+const L=[['kill',10,'First patrol'],['gem',8,'Crystal run'],['live',30,'Meteor storm'],['boss',40,'The Warden'],
+['rock',15,'Asteroid belt'],['guard',30,'Guard the station'],['streak',15,'Untouchable'],['ace',5,'Gold aces'],
+['score',600,'High roller'],['boss',80,'Iron queen'],['rock',30,'Rock breaker'],['guard',45,'Last defence'],
+['streak',30,'Perfect pilot'],['ace',10,'Elite squadron'],['live',60,'No way out'],['boss',150,'Final overlord']];
+const SHIPS=[['Falcon','#3ff0ff'],['Laser','#ff4fd8'],['Seeker','#7dff6a']];
+const GOALS={kill:'Destroy enemies',gem:'Collect crystals',live:'Survive seconds',rock:'Break asteroids',guard:'Defend seconds',streak:'Kills without damage',ace:'Destroy gold aces',score:'Score points'};
+let fx=[],base=5,shake=0;
+function boom(x,y,c){shake=6;for(let i=0;i<18;i++)fx.push({x,y,vx:Math.random()*6-3,vy:Math.random()*6-3,l:30,c})}
+let S={open:1,gems:0,gun:1,hp:3,stars:[],ship:0};
+let store=null,sdk=null,sdkMute=false;
+function load(){try{store=store||localStorage;Object.assign(S,JSON.parse(store.getItem('starmission'))||{})}catch(e){}}
+const save=()=>{try{store.setItem('starmission',JSON.stringify(S))}catch(e){}};
+let run=false,paused=false,n=0,P,foes,shots,bad,items,done,t,cool,score,boss,keys={},target=null;
+
+// Background music made with Web Audio, so no files are needed
+let ac,music=true,step=0;
+function note(f,d,type,v){if(sdkMute)return;const o=ac.createOscillator(),a=ac.createGain();o.type=type;o.frequency.value=f;
+a.gain.setValueAtTime(v,ac.currentTime);a.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);
+o.connect(a).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+function audio(){if(ac){ac.resume();return}
+ac=new(window.AudioContext||window.webkitAudioContext)();
+const mel=[440,523,659,523,392,494,587,494,349,440,523,440,392,494,587,659],bass=[110,98,87,98];
+setInterval(()=>{if(!music||document.hidden||ac.state!='running')return;
+note(mel[step%16],.18,'square',.03);if(step%2==0)note(bass[(step>>2)%4],.3,'triangle',.12);step++},200)}
+const sfx=f=>{if(ac&&music)note(f,.1,'sawtooth',.05)};
+
+function home(msg=''){run=false;
+menu.style.display='block';
+menu.innerHTML=`<h1>Star Mission</h1><p>${msg||'Drag or use arrow keys to fly. Your ship fires by itself.'}</p><div id="grid"></div>
+<p>Crystals: ${S.gems}</p><div id="shop"></div>`;
+L.forEach((l,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+l[2]+' '+'★'.repeat(S.stars[i]||0);
+b.title=l[2];b.disabled=i>=S.open;b.onclick=()=>start(i);$('grid').append(b)});
+SHIPS.forEach(([name],i)=>{const b=document.createElement('button');b.textContent=name;if(S.ship==i)b.className='on';b.onclick=()=>{S.ship=i;save();home()};$('shop').append(b)});
+$('shop').append(document.createElement('br'));
+[['gun','Upgrade gun',3],['hp','Extra life',6]].forEach(([k,name,max])=>{const b=document.createElement('button'),cost=(k=='gun'?S.gun:S.hp-2)*20;
+b.textContent=S[k]>=max?name+': max':`${name} (${cost})`;b.disabled=S[k]>=max||S.gems<cost;
+b.onclick=()=>{S.gems-=cost;S[k]++;save();home()};$('shop').append(b)})}
+
+function start(i){audio();sdk?.game.gameplayStart();n=i;menu.style.display='none';
+P={x:180,y:480,hp:S.hp,safe:0,rapid:0};foes=[];shots=[];bad=[];items=[];fx=[];base=5;done=t=cool=score=0;target=null;keys={};paused=false;$('pau').textContent='Pause';
+boss=L[i][0]=='boss'?{x:180,y:-60,r:45,hp:L[i][1],v:1.5}:null;if(boss)P.rapid=0;run=true}
+
+function end(win){run=false;sdk?.game.gameplayStop();
+let stars=0;if(win){stars=P.hp>=S.hp?3:P.hp>1?2:1;S.stars[n]=Math.max(stars,S.stars[n]||0);S.open=Math.max(S.open,Math.min(n+2,L.length))}
+save();home(win?(n==L.length-1?'You saved the galaxy! ':'Mission complete! ')+'★'.repeat(stars):'Ship destroyed. Try level '+(n+1)+' again.')}
+
+const hit=(a,b,r)=>Math.hypot(a.x-b.x,a.y-b.y)<r;
+function hurt(){if(P.safe>0)return;P.hp--;P.safe=90;sfx(90);boom(P.x,P.y,'#fff');if(L[n][0]=='streak')done=0}
+
+function update(){t++;const[type,goal]=L[n];
+if(keys.ArrowLeft||keys.a)P.x-=5;if(keys.ArrowRight||keys.d)P.x+=5;if(keys.ArrowUp||keys.w)P.y-=5;if(keys.ArrowDown||keys.s)P.y+=5;
+if(target){P.x+=(target.x-P.x)*.25;P.y+=(target.y-P.y)*.25}
+P.x=Math.max(15,Math.min(345,P.x));P.y=Math.max(60,Math.min(540,P.y));P.safe--;P.rapid--;
+if(--cool<=0){cool=(P.rapid>0?6:14)+(S.ship==2?4:0);const k=S.gun+(S.ship==0?1:0);for(let i=0;i<k;i++){const o=i-(k-1)/2;shots.push({x:P.x+o*10,y:P.y-16,vx:S.ship==0?o*1.2:0,seen:new Set()})}}
+if(t%Math.max(20,55-n*3)==0&&!boss){const k=type=='rock'?'rock':type=='ace'&&t%3==0?'ace':'ship';foes.push({k,x:20+Math.random()*320,y:-20,r:k=='rock'?12+Math.random()*12:k=='ace'?19:14,v:1.5+n*.12+Math.random(),hp:k=='ace'?6:k=='rock'?3:n>3?2:1})}
+if(type=='gem'&&t%60==0)items.push({x:20+Math.random()*320,y:-10,k:'gem'});
+if(t%480==0)items.push({x:20+Math.random()*320,y:-10,k:Math.random()<.5?'heal':'rapid'});
+if(boss){boss.y=Math.min(110,boss.y+1);boss.x+=boss.v;if(boss.x<50||boss.x>310)boss.v*=-1;
+if(t%(n>4?35:55)==0)for(let i=-2;i<=2;i++)bad.push({x:boss.x,y:boss.y+30,vx:i*.8,vy:3})}
+shots.forEach(s=>{if(S.ship==2){const f=foes.find(f=>f.y>0&&f.y<s.y)||boss;if(f)s.vx+=Math.sign(f.x-s.x)*.5;s.vx*=.92}
+s.x+=s.vx;s.y-=S.ship==1?14:9;
+for(const f of foes)if(f.hp>0&&!s.off&&!s.seen.has(f)&&hit(s,f,f.r+4)){s.seen.add(f);if(S.ship!=1)s.off=1;if(--f.hp<=0){score+=f.k=='ace'?50:10;sfx(200);boom(f.x,f.y,f.k=='rock'?'#c9a27e':f.k=='ace'?'#ffd23f':'#ff5d73');if(type=='kill'||type=='streak'||type==f.k)done++;if(Math.random()<.3)items.push({x:f.x,y:f.y,k:'gem'})}}
+if(boss&&!s.off&&hit(s,boss,boss.r)){s.off=1;if(boss.hp==1)boom(boss.x,boss.y,'#c58bff');boss.hp--;score+=5}});
+foes.forEach(f=>{f.y+=f.v;if(f.hp>0&&hit(f,P,f.r+10)){f.hp=0;hurt()}});
+bad.forEach(b=>{b.x+=b.vx;b.y+=b.vy;if(hit(b,P,12)){b.off=1;hurt()}});
+items.forEach(i=>{i.y+=2;if(hit(i,P,22)){i.off=1;sfx(880);if(i.k=='gem'){S.gems++;if(type=='gem')done++}else if(i.k=='heal')P.hp=Math.min(S.hp,P.hp+1);else P.rapid=360}});
+shots=shots.filter(s=>!s.off&&s.y>0);if(type=='guard')foes.forEach(f=>{if(f.hp>0&&f.y>545){f.hp=0;base--;boom(f.x,550,'#3ff0ff')}});
+foes=foes.filter(f=>f.hp>0&&f.y<590);bad=bad.filter(b=>!b.off&&b.y<580);items=items.filter(i=>!i.off&&i.y<580);
+if(type=='live'||type=='guard')done=Math.floor(t/60);if(type=='score')done=score;
+if(P.hp<=0||base<=0)end(false);else if(boss?boss.hp<=0:done>=goal)end(true)}
+
+function dot(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+let bg=0;
+function draw(){g.clearRect(0,0,360,560);bg++;
+const sky=g.createLinearGradient(0,0,0,560);sky.addColorStop(0,'#090620');sky.addColorStop(1,['#2a1260','#0b3a5c','#4a1038'][n%3]);g.fillStyle=sky;g.fillRect(0,0,360,560);
+for(const[x,y,c]of[[90,120,'#a35cff33'],[280,380,'#3ff0ff22']]){const yy=(y+bg*.4)%760-100,r=g.createRadialGradient(x,yy,0,x,yy,130);r.addColorStop(0,c);r.addColorStop(1,'transparent');g.fillStyle=r;g.fillRect(0,0,360,560)}
+for(let i=0;i<80;i++)dot(i*97%360,(i*53+bg*(1+i%3))%560,.5+i%3*.5,'#dde');
+if(!P)return;
+g.save();if(shake>.5){g.translate(Math.random()*shake-shake/2,Math.random()*shake-shake/2);shake*=.85}
+g.shadowBlur=14;
+fx.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.l--;g.globalAlpha=Math.max(0,p.l/30);g.shadowColor=p.c;dot(p.x,p.y,2.5,p.c)});g.globalAlpha=1;fx=fx.filter(p=>p.l>0);
+items.forEach(i=>{g.shadowColor='#fff';dot(i.x,i.y,8,i.k=='gem'?'#3ff0ff':i.k=='heal'?'#5f6':'#ffd23f');g.fillStyle='#000';g.font='bold 11px sans-serif';g.textAlign='center';if(i.k!='gem')g.fillText(i.k=='heal'?'+':'R',i.x,i.y+4)});
+const col=SHIPS[S.ship][1];g.shadowColor=g.fillStyle=col;shots.forEach(s=>g.fillRect(s.x-2,s.y,4,S.ship==1?22:10));
+const poly=(x,y,pts,c)=>{g.shadowColor=g.fillStyle=c;g.beginPath();pts.forEach(([a,b])=>g.lineTo(x+a,y+b));g.fill()};
+foes.forEach(f=>{const r=f.r;if(f.k=='rock')poly(f.x,f.y,[[-r,-r*.3],[-r*.3,-r],[r*.8,-r*.6],[r,r*.3],[r*.2,r],[-r*.8,r*.6]],'#a9825f');else{poly(f.x,f.y,[[0,r],[-r*1.2,-r*.6],[-r*.3,-r*.3],[0,-r],[r*.3,-r*.3],[r*1.2,-r*.6]],f.k=='ace'?'#ffc21f':'#ff4568');dot(f.x,f.y,4,'#fff')}});
+bad.forEach(b=>{g.shadowColor='#ff9f1c';dot(b.x,b.y,5,'#ffd9a0')});
+if(boss){dot(boss.x,boss.y,boss.r,'#a35cff');dot(boss.x-15,boss.y,7,'#fff');dot(boss.x+15,boss.y,7,'#fff')}
+if(P.safe<=0||P.safe%10<5){poly(P.x,P.y,[[-5,10],[0,24+Math.random()*10],[5,10]],'#ff8a00');
+poly(P.x,P.y,[[0,-22],[7,-4],[22,12],[7,9],[0,15],[-7,9],[-22,12],[-7,-4]],col);dot(P.x,P.y-4,4,'#fff')}
+g.restore();
+if(L[n][0]=='guard'){g.fillStyle='#3ff0ff';g.fillRect(0,554,base*72,6)}
+const[type,goal,name]=L[n];
+g.fillStyle='#fff';g.font='14px sans-serif';g.textAlign='left';
+g.fillText(`Level ${n+1}: ${name}`,10,20);
+g.fillText(boss?`Destroy the boss: ${Math.max(0,boss.hp)} HP`:`${GOALS[type]}: ${done}/${goal}`,10,40);
+g.textAlign='right';g.fillText('♥'.repeat(Math.max(0,P.hp)),350,20);g.fillText('Score '+score,350,40);
+if(paused){g.textAlign='center';g.font='30px sans-serif';g.fillText('Paused',180,280)}}
+
+// Fixed 60 updates per second on any screen
+let last=0,acc=0;
+function loop(now){acc+=Math.min(100,now-last);last=now;
+while(acc>=1000/60){if(run&&!paused)update();acc-=1000/60}
+draw();requestAnimationFrame(loop)}
+function point(e){const r=cv.getBoundingClientRect(),k=Math.min(r.width/360,r.height/560);
+target={x:(e.clientX-r.left-(r.width-360*k)/2)/k,y:(e.clientY-r.top-(r.height-560*k)/2)/k-(e.pointerType=='touch'?40:0)}}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);point(e)};
+cv.onpointermove=e=>{if(e.buttons)point(e)};
+cv.onpointerup=()=>target=null;
+onkeydown=e=>{keys[e.key]=1;if(e.key.startsWith('Arrow'))e.preventDefault();if(e.key=='p')$('pau').click()};
+onkeyup=e=>keys[e.key]=0;
+$('mus').onclick=()=>{music=!music;audio();$('mus').textContent=music?'Music on':'Music off'};
+$('pau').onclick=()=>{if(run){paused=!paused;sdk?.game[paused?'gameplayStop':'gameplayStart']();$('pau').textContent=paused?'Resume':'Pause'}};
+addEventListener('pointerdown',audio);
+async function boot(){menu.textContent='Loading...';
+try{const c=window.CrazyGames.SDK;await c.init();
+if(c.environment!='disabled'){sdk=c;store=c.data;
+const mute=s=>sdkMute=!!s.muteAudio;mute(c.game.settings);c.game.addSettingsChangeListener(mute)}}catch(e){}
+load();home()}
+boot();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
